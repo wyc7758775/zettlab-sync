@@ -17,6 +17,8 @@ export type MessageKey =
   | "statusSyncing"
   | "statusSyncFailed"
   | "transportLan"
+  | "directoryUnavailable"
+  | "publicWithoutLan"
   | "transportPublic"
   | "settingsTransportManual"
   | "settingsTransportAutoPending"
@@ -84,6 +86,8 @@ const MESSAGES: Record<Locale, Record<MessageKey, string>> = {
     statusSyncing: "Syncing…",
     statusSyncFailed: "Sync failed",
     transportLan: "LAN",
+    directoryUnavailable: "Could not list remote folders (503). Try syncing again.",
+    publicWithoutLan: "No LAN address configured. Using the public network.",
     transportPublic: "Public network",
     settingsTransportManual: "Manual address",
     settingsTransportAutoPending: "Automatic / awaiting probe",
@@ -159,6 +163,8 @@ const MESSAGES: Record<Locale, Record<MessageKey, string>> = {
     statusSyncing: "正在同步…",
     statusSyncFailed: "同步失败",
     transportLan: "局域网",
+    directoryUnavailable: "读取远端文件夹失败（503），可重新同步。",
+    publicWithoutLan: "未配置局域网地址，本次使用公网。",
     transportPublic: "公网",
     settingsTransportManual: "手动地址",
     settingsTransportAutoPending: "自动选择 / 待检测",
@@ -228,6 +234,8 @@ const MESSAGES: Record<Locale, Record<MessageKey, string>> = {
     statusSyncing: "正在同步…",
     statusSyncFailed: "同步失敗",
     transportLan: "區域網路",
+    directoryUnavailable: "讀取遠端資料夾失敗（503），可重新同步。",
+    publicWithoutLan: "未設定區域網路位址，本次使用公網。",
     transportPublic: "公網",
     settingsTransportManual: "手動位址",
     settingsTransportAutoPending: "自動選擇 / 等待檢測",

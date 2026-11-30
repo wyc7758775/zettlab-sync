@@ -9,6 +9,7 @@ export type SyncAttemptFailureKind =
   | "busy"
   | "not_configured"
   | "unreachable"
+  | "directory_unavailable"
   | "preflight"
   | "safety"
   | "sync";

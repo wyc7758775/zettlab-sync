@@ -7,6 +7,16 @@ import {
 import { SyncRunGate } from "../../src/syncRunGate";
 
 describe("bootstrap first sync recovery flow", () => {
+  it("publishes an exhausted directory failure without replaying the whole scan", async () => {
+    let attempts = 0;
+    const result = await retryBootstrapFirstSync(async () => {
+      attempts++;
+      return { ok: false, kind: "directory_unavailable" };
+    });
+    assert.equal(attempts, 1);
+    assert.deepEqual(result, { ok: false, kind: "directory_unavailable" });
+  });
+
   it("reselects LAN/public after a transient first failure and succeeds silently", async () => {
     const endpointReuse: boolean[] = [];
     const waits: number[] = [];
