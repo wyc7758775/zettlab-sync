@@ -5,6 +5,8 @@ import { FakeFs } from "../../src/fsAll";
 import { PlainRemoteFs } from "../../src/fsPlain";
 import type { InternalDBs } from "../../src/localdb";
 import { normalizeSettings } from "../../src/settingsModel";
+import { DirectoryListingUnavailable, walkWebdavTree } from "../../src/webdavTreeWalker";
+import type { FileStat } from "webdav";
 import { syncer } from "../../src/sync";
 import {
   EmptySideProtectionError,
@@ -136,6 +138,41 @@ describe("plain remote sync boundary", () => {
     assert.equal(entries[0].sizeEnc, content.byteLength);
     assert.equal(new TextDecoder().decode(await remote.readFile("note.md")), "# Readable Markdown");
     assert.deepEqual(await remote.isPasswordOk(), { ok: true, reason: "plain_remote" });
+  });
+
+  it("stops before planning or mutating either side after three directory 503s", async () => {
+    const local = new MemoryFs();
+    const remote = new MemoryFs();
+    const calls: string[] = [];
+    const mutations: string[] = [];
+    for (const fs of [local, remote]) {
+      for (const method of ["writeFile", "rm", "mkdir", "rename"] as const) {
+        fs[method] = async () => { mutations.push(method); throw Error("unexpected mutation"); };
+      }
+    }
+    remote.walk = async () => {
+      await walkWebdavTree("vault", async path => {
+        calls.push(path);
+        if (path === "/vault") return ["child", "ok", "later"].map(name => ({
+          filename: "/vault/" + name, type: "directory"
+        } as FileStat));
+        if (path === "/vault/ok") return [{ filename: "/vault/ok/note.md", type: "file" } as FileStat];
+        throw Object.assign(Error("Unavailable"), { status: 503 });
+      }, true);
+      throw Error("incomplete listing returned");
+    };
+    const plans = new MemoryTable();
+    const db = { syncPlansTbl: plans, prevSyncRecordsTbl: new MemoryTable() } as unknown as InternalDBs;
+    let failure: Error | undefined;
+    const lock: boolean[] = [];
+    await syncer(local, remote, new PlainRemoteFs(remote), undefined, db,
+      "manual", "default", "vault", ".obsidian", normalizeSettings(undefined),
+      () => "", held => lock.push(held), undefined, async (_, err) => { failure = err; });
+    assert.ok(failure instanceof DirectoryListingUnavailable);
+    assert.deepEqual(calls, ["/vault", "/vault/child", "/vault/ok", "/vault/child", "/vault/child"]);
+    assert.equal(plans.size(), 0);
+    assert.deepEqual(mutations, []);
+    assert.deepEqual(lock, [true, false]);
   });
 
   it("uploads a newly created local note through the sync engine", async () => {

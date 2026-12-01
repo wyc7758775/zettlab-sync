@@ -14,6 +14,7 @@ import { getClient } from "./fsGetter";
 import { selectDavEndpoint } from "./davEndpoints";
 import type { DavEndpointSelection } from "./davEndpoints";
 import { obsidianDavProbeRequest } from "./obsidianDavProbe";
+import { DirectoryListingUnavailable } from "./webdavTreeWalker";
 import { FakeFsLocal } from "./fsLocal";
 import { PlainRemoteFs } from "./fsPlain";
 import { t, type MessageKey } from "./i18n";
@@ -70,6 +71,7 @@ export default class ZettlabSyncPlugin extends Plugin {
   private saveSyncTimer?: number;
   private statusBar?: HTMLElement;
   private lastSuccessfulSyncAt?: number;
+  private directoryListingFailed = false;
   private lastFailedSyncAt?: number;
   private activeTransport?: ObsidianDavTransport;
   private readonly settingsSaveQueue = new SettingsSaveQueue();
@@ -417,6 +419,7 @@ export default class ZettlabSyncPlugin extends Plugin {
       await plainRemote.closeResources();
     }
     if (failed !== undefined) {
+      if (failed instanceof DirectoryListingUnavailable) return { ok: false, kind: "directory_unavailable", error: failed };
       return failed instanceof ProtectModifyError
         ? { ok: false, kind: "safety", error: failed }
         : {
@@ -433,6 +436,7 @@ export default class ZettlabSyncPlugin extends Plugin {
     result: SyncAttemptResult
   ): Promise<boolean> {
     if (result.ok) {
+      this.directoryListingFailed = false;
       this.lastSuccessfulSyncAt = Date.now();
       await upsertLastSuccessSyncTimeByVault(
         this.db,
@@ -466,6 +470,7 @@ export default class ZettlabSyncPlugin extends Plugin {
       return false;
     }
 
+    this.directoryListingFailed = result.kind === "directory_unavailable";
     this.lastFailedSyncAt = Date.now();
     await upsertLastFailedSyncTimeByVault(
       this.db,
@@ -473,7 +478,9 @@ export default class ZettlabSyncPlugin extends Plugin {
       this.lastFailedSyncAt
     );
     this.setStatus(localize("statusSyncFailed"));
-    if (result.kind === "unreachable") {
+    if (result.kind === "directory_unavailable") {
+      new Notice(localize("directoryUnavailable"));
+    } else if (result.kind === "unreachable") {
       new Notice(localize("syncFailed", { reason: localize("noReachableEndpoint") }));
     } else if (
       (result.kind === "preflight" || result.kind === "sync") &&
@@ -526,6 +533,7 @@ export default class ZettlabSyncPlugin extends Plugin {
   getSyncOverview(): SyncOverview {
     return getSyncOverview({
       configured: this.isConfigured(),
+      failureDescription: this.directoryListingFailed ? localize("directoryUnavailable") : undefined,
       lastSuccessfulSyncAt: this.lastSuccessfulSyncAt,
       lastFailedSyncAt: this.lastFailedSyncAt,
     });

@@ -148,6 +148,9 @@ export class ZettlabSyncSettingTab extends PluginSettingTab {
       .setHeading()
       .setClass("zettlab-sync-status-heading");
     statusCopy.createEl("p", { text: overview.description });
+    if (activeTransport === "public" && !getSettingsConnectionModel(this.plugin.settings, activeTransport, language).lanAddress) {
+      statusCopy.createEl("p", { text: t("publicWithoutLan", {}, language) });
+    }
     const transportBadge = statusTop.createDiv({
       cls: "zettlab-sync-transport-badge",
     });

@@ -7,6 +7,7 @@ export type SyncOverview = {
 
 export const getSyncOverview = (input: {
   configured: boolean;
+  failureDescription?: string;
   lastSuccessfulSyncAt?: number;
   lastFailedSyncAt?: number;
 }): SyncOverview => {
@@ -26,7 +27,7 @@ export const getSyncOverview = (input: {
     return {
       state: "needs-attention",
       title: "需要检查连接",
-      description: "最近一次同步未完成，请检测连接后重试。",
+      description: input.failureDescription ?? "最近一次同步未完成，请检测连接后重试。",
       lastSyncAt: input.lastFailedSyncAt,
     };
   }
