@@ -23,23 +23,42 @@ describe("WebDAV tree path normalization", () => {
     );
   });
 
-  it("retries only the failed directory and never overlaps listings", async () => {
+  it("uses two concurrent reads until a 503, drains the batch, then finishes serially", async () => {
     const calls: string[] = [];
+    const overlaps: number[] = [];
     let active = 0;
-    await walkWebdavTree("vault", async path => {
-      assert.equal(++active, 1);
+    const result = await walkWebdavTree("vault", async path => {
+      overlaps.push(++active);
       calls.push(path);
-      await Promise.resolve();
+      if (path === "/vault/b") await new Promise(resolve => setTimeout(resolve, 10));
+      else await Promise.resolve();
       active--;
-      if (path === "/vault") return ["a", "b"].map(name => ({
+      if (path === "/vault") return ["a", "b", "c", "d"].map(name => ({
         filename: "/vault/" + name, type: "directory"
       } as FileStat));
-      if (path === "/vault/b" && calls.filter(p => p === path).length === 1) {
+      if (path === "/vault/a" && calls.filter(p => p === path).length === 1) {
         throw Object.assign(new Error("busy"), { status: 503 });
       }
-      return [];
+      return [{ filename: path + "/note.md", type: "file" } as FileStat];
     }, true);
-    assert.deepEqual(calls, ["/vault", "/vault/a", "/vault/b", "/vault/b"]);
+    assert.deepEqual(calls, ["/vault", "/vault/a", "/vault/b", "/vault/a", "/vault/c", "/vault/d"]);
+    assert.deepEqual(overlaps, [1, 1, 2, 1, 1, 1]);
+    assert.deepEqual(result.filter(entry => entry.type === "file").map(entry => entry.filename),
+      ["a", "b", "c", "d"].map(name => "/vault/" + name + "/note.md"));
+  });
+
+  it("propagates a sibling authorization error before retrying any 503", async () => {
+    const calls: string[] = [];
+    const denied = Object.assign(Error("denied"), { status: 403 });
+    await assert.rejects(walkWebdavTree("vault", async path => {
+      calls.push(path);
+      if (path === "/vault") return ["busy", "denied"].map(name => ({
+        filename: "/vault/" + name, type: "directory"
+      } as FileStat));
+      if (path.endsWith("/denied")) throw denied;
+      throw Object.assign(Error("busy"), { status: 503 });
+    }, true), error => error === denied);
+    assert.deepEqual(calls, ["/vault", "/vault/busy", "/vault/denied"]);
   });
 
   it("ends persistent 503 scans after three reads and immediately propagates other errors", async () => {

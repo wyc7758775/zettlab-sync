@@ -153,7 +153,10 @@ describe("plain remote sync boundary", () => {
     remote.walk = async () => {
       await walkWebdavTree("vault", async path => {
         calls.push(path);
-        if (path === "/vault") return [{ filename: "/vault/child", type: "directory" } as FileStat];
+        if (path === "/vault") return ["child", "ok", "later"].map(name => ({
+          filename: "/vault/" + name, type: "directory"
+        } as FileStat));
+        if (path === "/vault/ok") return [{ filename: "/vault/ok/note.md", type: "file" } as FileStat];
         throw Object.assign(Error("Unavailable"), { status: 503 });
       }, true);
       throw Error("incomplete listing returned");
@@ -166,7 +169,7 @@ describe("plain remote sync boundary", () => {
       "manual", "default", "vault", ".obsidian", normalizeSettings(undefined),
       () => "", held => lock.push(held), undefined, async (_, err) => { failure = err; });
     assert.ok(failure instanceof DirectoryListingUnavailable);
-    assert.deepEqual(calls, ["/vault", "/vault/child", "/vault/child", "/vault/child"]);
+    assert.deepEqual(calls, ["/vault", "/vault/child", "/vault/ok", "/vault/child", "/vault/child"]);
     assert.equal(plans.size(), 0);
     assert.deepEqual(mutations, []);
     assert.deepEqual(lock, [true, false]);
