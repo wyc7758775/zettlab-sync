@@ -50,6 +50,38 @@ export const getProtectedChangeAction = (
 ): ProtectedChangeAction | undefined =>
   decision === undefined ? undefined : PROTECTED_ACTIONS[decision];
 
+const WRITES_REMOTE = new Set<DecisionTypeForMixedEntity>([
+  "local_is_modified_then_push",
+  "conflict_created_then_keep_local",
+  "conflict_modified_then_keep_local",
+]);
+const WRITES_LOCAL = new Set<DecisionTypeForMixedEntity>([
+  "remote_is_modified_then_pull",
+  "conflict_created_then_keep_remote",
+  "conflict_modified_then_keep_remote",
+]);
+
+/**
+ * zettlab: a transfer is only risky when it replaces content that exists on
+ * its destination. Re-creating a file on an empty side (for example pushing a
+ * vault into an empty Memo while stale local history remains) removes nothing,
+ * so it must not count towards the safety threshold. Keep-both conflicts keep
+ * both copies and are not destructive either.
+ */
+export const overwritesExistingContent = (entry: MixedEntity): boolean => {
+  if (entry.decision === undefined) return false;
+  if (WRITES_REMOTE.has(entry.decision)) return entry.remote !== undefined;
+  if (WRITES_LOCAL.has(entry.decision)) return entry.local !== undefined;
+  return false;
+};
+
+const isProtectedPreviewEntry = (entry: MixedEntity): boolean => {
+  const action = getProtectedChangeAction(entry.decision);
+  if (action === undefined) return false;
+  if (action === "delete_local" || action === "delete_remote") return true;
+  return overwritesExistingContent(entry);
+};
+
 export const shouldOfferSafetyOverride = (
   source: SyncTriggerSourceType
 ): boolean => source === "manual" || source === "auto_once_init";
@@ -64,6 +96,7 @@ export const buildProtectModifyDetails = (
   const protectedItems = Object.values(mixedEntityMappings)
     .flatMap((entry): ProtectedChangePreviewItem[] => {
       if (entry.key.endsWith("/")) return [];
+      if (!isProtectedPreviewEntry(entry)) return [];
       const action = getProtectedChangeAction(entry.decision);
       return action ? [{ path: entry.key, action }] : [];
     })

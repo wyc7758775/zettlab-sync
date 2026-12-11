@@ -5,6 +5,7 @@ import {
   buildProtectModifyDetails,
   detectEmptySideDeletionRisk,
   getProtectedChangeAction,
+  overwritesExistingContent,
   shouldOfferSafetyOverride,
 } from "../../src/syncSafety";
 
@@ -31,6 +32,7 @@ describe("sync safety preview", () => {
     const mappings: Record<string, MixedEntity> = {
       "z.md": {
         key: "z.md",
+        remote: { keyRaw: "z.md", sizeRaw: 1 },
         decision: "local_is_modified_then_push",
       },
       "a.md": {
@@ -57,6 +59,19 @@ describe("sync safety preview", () => {
         conflict: 0,
       },
     });
+  });
+
+  it("counts only transfers that replace existing content", () => {
+    const existing = { keyRaw: "n.md", sizeRaw: 1 };
+    const entry = (decision: MixedEntity["decision"], sides: Partial<MixedEntity>) =>
+      overwritesExistingContent({ key: "n.md", decision, ...sides });
+    assert.equal(entry("conflict_created_then_keep_local", { local: existing }), false);
+    assert.equal(entry("local_is_modified_then_push", { local: existing }), false);
+    assert.equal(entry("conflict_created_then_keep_local", { local: existing, remote: existing }), true);
+    assert.equal(entry("remote_is_modified_then_pull", { local: existing, remote: existing }), true);
+    assert.equal(entry("conflict_created_then_keep_remote", { remote: existing }), false);
+    assert.equal(entry("conflict_modified_then_keep_both", { local: existing, remote: existing }), false);
+    assert.equal(entry("local_is_created_then_push", { local: existing }), false);
   });
 
   it("offers one-time continuation for explicit manual or bootstrap sync", () => {

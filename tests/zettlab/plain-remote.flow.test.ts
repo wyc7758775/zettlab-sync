@@ -18,6 +18,21 @@ class MemoryFs extends FakeFs {
   private mtimes = new Map<string, number>();
   private folders = new Set<string>();
 
+  // strictParents mimics WebDAV: PUT/MKCOL under a missing collection is 409.
+  constructor(private readonly strictParents = false) {
+    super();
+  }
+
+  private assertParentExists(key: string): void {
+    if (!this.strictParents) return;
+    const parts = key.replace(/\/$/, "").split("/");
+    if (parts.length < 2) return;
+    const parent = `${parts.slice(0, -1).join("/")}/`;
+    if (!this.folders.has(parent)) {
+      throw new Error(`${key}: Invalid response: 409 Conflict`);
+    }
+  }
+
   private addParentFolders(key: string): void {
     const parts = key.replace(/\/$/, "").split("/");
     for (let index = 1; index < parts.length; index += 1) {
@@ -63,11 +78,13 @@ class MemoryFs extends FakeFs {
   }
   async mkdir(key: string): Promise<Entity> {
     const folder = key.endsWith("/") ? key : `${key}/`;
+    this.assertParentExists(folder);
     this.addParentFolders(folder);
     this.folders.add(folder);
     return { key: folder, keyRaw: folder, size: 0, sizeRaw: 0 };
   }
   async writeFile(key: string, content: ArrayBuffer, mtime = 1): Promise<Entity> {
+    this.assertParentExists(key);
     this.addParentFolders(key);
     this.files.set(key, content);
     this.mtimes.set(key, mtime);
@@ -101,6 +118,10 @@ class MemoryFs extends FakeFs {
   clearFiles(): void {
     this.files.clear();
     this.mtimes.clear();
+  }
+  clearAll(): void {
+    this.clearFiles();
+    this.folders.clear();
   }
   has(key: string): boolean {
     return this.files.has(key);
@@ -330,6 +351,134 @@ describe("plain remote sync boundary", () => {
     await runSync();
     assert.ok(syncError instanceof ProtectModifyError);
     assert.equal(new TextDecoder().decode(await remote.readFile("one.md")), "second");
+  });
+
+  for (const syncDirection of ["incremental_push_only", "bidirectional"] as const) {
+    it(`adopts same-size copies on a first ${syncDirection} sync without overwriting or prompting`, async () => {
+      Object.assign(globalThis, {
+        window: {
+          moment: () => ({
+            format: () => "1970-01-01T00:00:00Z",
+            toISOString: () => "1970-01-01T00:00:00.000Z",
+          }),
+        },
+      });
+      const local = new MemoryFs();
+      const remote = new MemoryFs();
+      const encode = (text: string) => new TextEncoder().encode(text).buffer;
+      for (const name of ["a.md", "b.md", "c.md"]) {
+        await local.writeFile(name, encode(`same ${name}`), 10);
+        await remote.writeFile(name, encode(`same ${name}`), 99);
+      }
+      await local.writeFile("differs.md", encode("local longer text"), 10);
+      await remote.writeFile("differs.md", encode("remote"), 99);
+      await local.writeFile("new.md", encode("only local"), 10);
+      const previousRecords = new MemoryTable();
+      const database = {
+        syncPlansTbl: new MemoryTable(),
+        prevSyncRecordsTbl: previousRecords,
+      } as unknown as InternalDBs;
+      let confirmed: ProtectModifyDetails | undefined;
+      let syncError: Error | undefined;
+
+      await syncer(
+        local,
+        remote,
+        new PlainRemoteFs(remote),
+        undefined,
+        database,
+        "auto",
+        "default",
+        `test-vault-adopt-${syncDirection}`,
+        ".obsidian",
+        normalizeSettings({ syncDirection, protectModifyPercentage: 50 }),
+        () => "safety limit reached",
+        () => undefined,
+        undefined,
+        async (_trigger, error) => {
+          syncError = error;
+        },
+        undefined,
+        undefined,
+        undefined,
+        async (details: ProtectModifyDetails) => {
+          confirmed = details;
+          return false;
+        }
+      );
+
+      // Only the size-differing file is a real conflict: 1 of 5 is under 50%.
+      assert.equal(syncError, undefined);
+      assert.equal(confirmed, undefined);
+      assert.equal(new TextDecoder().decode(await remote.readFile("new.md")), "only local");
+      assert.equal(new TextDecoder().decode(await local.readFile("a.md")), "same a.md");
+      assert.equal(previousRecords.size(), 5);
+    });
+  }
+
+  it("re-pushes a whole vault into an emptied Memo on push-only without prompting", async () => {
+    Object.assign(globalThis, {
+      window: {
+        moment: () => ({
+          format: () => "1970-01-01T00:00:00Z",
+          toISOString: () => "1970-01-01T00:00:00.000Z",
+        }),
+      },
+    });
+    const local = new MemoryFs();
+    const remote = new MemoryFs(true);
+    const database = {
+      syncPlansTbl: new MemoryTable(),
+      prevSyncRecordsTbl: new MemoryTable(),
+    } as unknown as InternalDBs;
+    const names = ["a.md", "b.md", "notes/c.md", "notes/deep/d.md"];
+    for (const name of names) {
+      await local.writeFile(name, new TextEncoder().encode(name).buffer, 1);
+    }
+    let confirmed: ProtectModifyDetails | undefined;
+    const run = async () => {
+      let syncError: Error | undefined;
+      await syncer(
+        local,
+        remote,
+        new PlainRemoteFs(remote),
+        undefined,
+        database,
+        "auto",
+        "default",
+        "test-vault-repush",
+        ".obsidian",
+        normalizeSettings({
+          syncDirection: "incremental_push_only",
+          protectModifyPercentage: 50,
+        }),
+        () => "safety limit reached",
+        () => undefined,
+        undefined,
+        async (_trigger, error) => {
+          syncError = error;
+        },
+        undefined,
+        undefined,
+        undefined,
+        async (details: ProtectModifyDetails) => {
+          confirmed = details;
+          return false;
+        }
+      );
+      return syncError;
+    };
+
+    assert.equal(await run(), undefined);
+    remote.clearAll();
+    // Stale history says every file was synced, but nothing on Memo is replaced.
+    // Nested files need their parent collections recreated before the PUT.
+    assert.equal(await run(), undefined);
+    assert.equal(confirmed, undefined);
+    for (const name of names) {
+      assert.equal(new TextDecoder().decode(await remote.readFile(name)), name);
+      assert.equal(local.has(name), true);
+    }
   });
 
   it("blocks an automatic sync when the remote side suddenly becomes empty", async () => {

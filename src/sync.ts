@@ -46,6 +46,7 @@ import {
   buildEmptySideProtectionDetails,
   buildProtectModifyDetails,
   detectEmptySideDeletionRisk,
+  overwritesExistingContent,
   type ProtectModifyDetails,
 } from "./syncSafety";
 
@@ -461,6 +462,18 @@ const getSyncPlanInplace = async (
           mixedEntry.decision = "equal";
           mixedEntry.change = false;
           keptFolder.add(getParentFolder(key));
+        } else if (
+          prevSync === undefined &&
+          local.sizeEnc !== undefined &&
+          local.sizeEnc === remote.sizeEnc
+        ) {
+          // zettlab: first sync against an already populated side (re-association,
+          // lost local history). Same-size copies are adopted as the baseline
+          // instead of overwriting either side, so they never trip the safety limit.
+          mixedEntry.decisionBranch = 116;
+          mixedEntry.decision = "equal";
+          mixedEntry.change = false;
+          keptFolder.add(getParentFolder(key));
         } else {
           // Both exists, but modified or conflict
           // Look for past files of A or B.
@@ -740,6 +753,9 @@ const getSyncPlanInplace = async (
             mixedEntry.decisionBranch = 32;
             mixedEntry.decision = "conflict_created_then_keep_local";
             mixedEntry.change = true;
+            // zettlab: re-pushing into an emptied remote needs the parent
+            // collections recreated, otherwise WebDAV PUT returns 409.
+            keptFolder.add(getParentFolder(key));
           } else if (syncDirection === "incremental_pull_only") {
             mixedEntry.decisionBranch = 33;
             mixedEntry.decision = "conflict_created_then_do_nothing";
@@ -948,10 +964,7 @@ const splitFourStepsOnEntityMappings = (
       }
       realTotalCount += 1;
 
-      if (
-        val.decision.includes("modified") ||
-        val.decision.includes("conflict")
-      ) {
+      if (overwritesExistingContent(val)) {
         realModifyDeleteCount += 1;
       }
     } else {
